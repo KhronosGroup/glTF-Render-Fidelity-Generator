@@ -51,6 +51,16 @@
           "test/renderers/blender-cycles/render.py"
         ]
       }
+    },
+    {
+      "name": "sufficit-graphics",
+      "description": "Sufficit.Graphics",
+      "command": {
+        "executable": "node",
+        "args": [
+          "test/renderers/sufficit-graphics/render.mjs"
+        ]
+      }
     }
   ],
   "scenarios": [
@@ -422,7 +432,8 @@
       },
       "exclude": [
         "stellar",
-        "three-gpu-pathtracer"
+        "three-gpu-pathtracer",
+        "sufficit-graphics"
       ]
     },
     {
@@ -527,7 +538,8 @@
         "stellar",
         "babylon",
         "gltf-sample-viewer",
-        "three-gpu-pathtracer"
+        "three-gpu-pathtracer",
+        "sufficit-graphics"
       ],
       "renderSkybox": true
     },
