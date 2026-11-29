@@ -432,8 +432,7 @@
       },
       "exclude": [
         "stellar",
-        "three-gpu-pathtracer",
-        "sufficit-graphics"
+        "three-gpu-pathtracer"
       ]
     },
     {
