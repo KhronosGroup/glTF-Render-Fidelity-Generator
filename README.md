@@ -41,6 +41,20 @@ Then, execute these steps to create a development environment with the desired r
 7. `npm run build:gltf-sample-renderer`
 8. `npm run build`
 
+### 3ds Max desktop viewport captures
+
+The two opt-in renderers launch a dedicated 3ds Max process for each selected scenario. Run the generator from a signed-in Windows desktop with 3ds Max 2027.3, its glTF importer, MAXtoA and an Arnold-compatible GPU. Install Python 3.11 or later with Pillow and NumPy. Set `MAX_EXE` to choose another installation path and `PYTHON` to choose the launcher interpreter. Complete the repository setup and build above, then run:
+
+```sh
+npm run render-goldens -- -r 3ds-max-nitrous 3ds-max-arnold-accelerated -s khronos-DamagedHelmet
+```
+
+Box and DamagedHelmet have reference captures from both viewports. The scenario supplies the camera orbit and target, vertical field of view, HDR environment and image size. The driver crops the native framebuffer to the requested resolution at the generator's device pixel ratio, encodes it as lossless WebP, and saves the capture settings and SHA-256 digest in the adjacent JSON receipt. For hidden skies, Nitrous provides the alpha channel. Arnold's two-background coverage measurement requires opaque surfaces and visible background around the subject. The driver rejects blended or transmissive materials for this mode.
+
+The display transform approximates the Babylon.js 6.48.1 fitted ACES curve used for the original comparisons. The curve and matrices are adapted from Stephen Hill's work in [BakingLab](https://github.com/TheRealMJP/BakingLab/blob/master/BakingLab/ACES.hlsl). [MIT license](test/renderers/3ds-max/ACES-LICENSE.txt)
+
+The images are viewport renders of the Khronos sample assets. Box is © 2017 Cesium, CC BY 4.0. The DamagedHelmet glTF rebuild is © 2018 ctxwing, CC BY 4.0. The earlier model is © 2016 theblueturtle_, CC BY-NC 4.0. [Box credits and license](https://github.com/KhronosGroup/glTF-Sample-Assets/blob/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/Box/README.md#legal) · [DamagedHelmet credits and licenses](https://github.com/KhronosGroup/glTF-Sample-Assets/blob/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/DamagedHelmet/README.md#legal)
+
 ### Fidelity Test CLI
 
 For `npm run test`, we support these command line options:
@@ -94,6 +108,8 @@ three-gpu-pathtracer              | `three-gpu-pathtracer` | Path Tracing   | We
 Dassault STELLAR                  | `stellar`              | Path Tracing   | Windows, Linux
 Chaos Group V-Ray (via vray_gltf) | `vray`                 | Path Tracing   | Linux, Windows, MacOS
 Blender Cycles                    | `blender-cycles`       | Path Tracing   | Linux, Windows, MacOS
+3ds Max Nitrous Viewport           | `3ds-max-nitrous`       | Rasterization  | Windows
+3ds Max Arnold Accelerated Viewport | `3ds-max-arnold-accelerated` | GPU Path Tracing | Windows
 Vulkan RTX Path Tracer            | `vk-gltf-renderer`     | Path Tracing   | Linux, Windows, MacOS
 
 To run a subset of renders or scenarios do something like this:

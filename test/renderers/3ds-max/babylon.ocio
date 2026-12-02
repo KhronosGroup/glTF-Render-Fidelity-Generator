@@ -1,0 +1,59 @@
+# ACES matrices adapted from Stephen Hill, BakingLab. See ACES-LICENSE.txt.
+ocio_profile_version: 2
+search_path: .
+roles:
+  default: sRGB
+  reference: linear_rec709
+  scene_linear: linear_rec709
+  rendering: linear_rec709
+  color_picking: sRGB
+  data: Raw
+  default_float: linear_rec709
+  default_byte: sRGB
+  default_sequencer: sRGB
+file_rules:
+  - !<Rule> {name: Float HDR, colorspace: linear_rec709, pattern: "*", extension: hdr}
+  - !<Rule> {name: Float EXR, colorspace: linear_rec709, pattern: "*", extension: exr}
+  - !<Rule> {name: Default, colorspace: sRGB}
+displays:
+  sRGB:
+    - !<View> {name: Babylon ACES, colorspace: Babylon display}
+active_displays: [sRGB]
+active_views: [Babylon ACES]
+inactive_colorspaces: [Babylon display]
+colorspaces:
+  - !<ColorSpace>
+    name: linear_rec709
+    aliases: [Linear Rec.709, scene-linear Rec.709-sRGB]
+    family: Linear
+    categories: [file-io, working-space]
+    bitdepth: 32f
+    encoding: scene-linear
+    isdata: false
+  - !<ColorSpace>
+    name: sRGB
+    family: Display
+    categories: [file-io]
+    bitdepth: 32f
+    encoding: sdr-video
+    isdata: false
+    from_scene_reference: !<ExponentTransform> {value: 2.2, direction: inverse}
+  - !<ColorSpace>
+    name: Raw
+    categories: [file-io]
+    bitdepth: 32f
+    isdata: true
+    encoding: data
+  - !<ColorSpace>
+    name: Babylon display
+    family: Babylon ACES
+    bitdepth: 32f
+    isdata: false
+    from_scene_reference: !<GroupTransform>
+      children:
+        - !<MatrixTransform> {matrix: [0.995316666667, 0.590966666667, 0.0803833333333, 0, 0.126666666667, 1.5139, 0.0261, 0, 0.0473333333333, 0.22305, 1.39628333333, 0, 0, 0, 0, 1]}
+        - !<AllocationTransform> {allocation: lg2, vars: [-10, 8]}
+        - !<FileTransform> {src: babylon-fit.cube, interpolation: linear}
+        - !<MatrixTransform> {matrix: [1.60475, -0.53108, -0.07367, 0, -0.10208, 1.10813, -0.00605, 0, -0.00327, -0.07276, 1.07602, 0, 0, 0, 0, 1]}
+        - !<RangeTransform> {min_in_value: 0, max_in_value: 1, min_out_value: 0, max_out_value: 1}
+        - !<ColorSpaceTransform> {src: linear_rec709, dst: sRGB}
