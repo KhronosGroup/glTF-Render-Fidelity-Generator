@@ -1,26 +1,25 @@
+"""
+@license
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+     http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+"""
+
 import bpy
 import json
 import numpy as np
 import math
 import sys
-import subprocess
 import os
 from mathutils import Vector
-
-
-# Determine the path to Blender's Python executable
-blender_python_executable = sys.executable
-
-# Construct the pip command
-pip_command = [blender_python_executable, "-m", "pip", "install", "Pillow"]
-
-# Run the pip command to install Pillow
-try:
-    subprocess.check_call(pip_command)
-except subprocess.CalledProcessError as e:
-    print(f"Failed to install Pillow. Error: {e}")
-
-from PIL import Image
 
 
 def RRTAndODTFit(v: np.array):
@@ -65,8 +64,18 @@ def ACESFilmicToneMapping(img: np.array) -> np.array:
 
 
 def save_image(path, data):
-    image = Image.fromarray(data)
-    image.save(path, "PNG")
+    # data: uint8, shape (height, width, 3 or 4), first row = top of image
+    height, width, channels = data.shape
+    rgba = np.ones((height, width, 4), dtype=np.float32)
+    rgba[:, :, :channels] = data / 255.0
+    image = bpy.data.images.new("webp_output", width, height, alpha=channels == 4)
+    # Blender stores pixels bottom row first
+    image.pixels.foreach_set(np.flipud(rgba).ravel())
+    image.filepath_raw = path
+    image.file_format = "WEBP"
+    # Blender writes lossless WebP at quality 100
+    image.save(quality=100)
+    bpy.data.images.remove(image)
 
 
 def bounding_sphere(objects):
@@ -127,7 +136,7 @@ def main():
           "outputFile": "../../../test/goldens/khronos-SheenChair/stellar-golden.png"
         }
     """
-    config = json.loads(sys.argv[6])
+    config = json.loads(sys.argv[sys.argv.index("--") + 1])
 
     scenario = config["scenario"]
     outpath = config["outputFile"]
@@ -152,7 +161,9 @@ def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
     # Import the GLTF model
-    bpy.ops.import_scene.gltf(filepath=scenePath)
+    # Skin meshes into the default pose so that the resting pose below matches
+    # the glTF's default node transforms
+    bpy.ops.import_scene.gltf(filepath=scenePath, guess_original_bind_pose=False)
 
     # reset armatures to resting pose instead of frame 1 pose
     bpy.ops.object.select_all(action="DESELECT")
@@ -178,6 +189,10 @@ def main():
     )
     camera = bpy.context.object
     bpy.context.scene.camera = camera
+
+    # Blender uses a default start frame number of "1", so we set to '0'
+    bpy.context.scene.frame_start = 0
+    bpy.context.scene.frame_current = 0
 
     # Set the camera's field of view
     camera.data.lens_unit = "FOV"
@@ -220,7 +235,8 @@ def main():
     world = bpy.data.worlds.new("World")  # Create a new world
     bpy.context.scene.world = world
 
-    scn.world.use_nodes = True
+    if bpy.app.version < (5, 0, 0):  # always on (and deprecated) since 5.0
+        scn.world.use_nodes = True
     node_tree = bpy.data.worlds[scn.world.name].node_tree
     # clear existing nodes
     for node in node_tree.nodes:
@@ -247,7 +263,7 @@ def main():
     bpy.context.scene.render.engine = "CYCLES"
     bpy.context.scene.cycles.device = "GPU"
     bpy.context.scene.cycles.samples = 128
-    bpy.context.scene.cycles.use_adaptive_sampling = True
+    bpy.context.scene.cycles.use_adaptive_sampling = False
     bpy.context.scene.cycles.use_denoising = True
     # bpy.context.scene.cycles.time_limit = 30 #30 seconds
 

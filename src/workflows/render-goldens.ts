@@ -24,6 +24,7 @@ import {hideBin} from 'yargs/helpers';
 import {ArtifactCreator} from '../artifact-creator.js';
 import {ImageComparisonConfig} from '../common.js';
 import {ConfigReader} from '../config-reader.js';
+import {goldenFilename} from '../image-io.js';
 
 import {rendererOffline} from './render-goldens/renderer-offline.js';
 
@@ -147,7 +148,7 @@ async function main() {
           numMatches++;
         }
       });
-      if (numMatches) {
+      if (!numMatches) {
         warn(`Requested scenario "${
             scenarioName}" does not match any names found in config`);
       }
@@ -168,6 +169,7 @@ async function main() {
 
         childProcess.once('error', (error: any) => {
           warn(error);
+          reject(error);
         });
 
         childProcess.once('exit', (code) => {
@@ -178,6 +180,28 @@ async function main() {
           }
         });
       });
+
+  // Retries a failed render with the model's glTF-Binary variant, if present
+  const withBinaryFallback = async (
+      rendererDirectory: string, model: string,
+      render: (model: string) => Promise<unknown>) => {
+    try {
+      await render(model);
+    } catch (error) {
+      const binaryModel = model.replace('/glTF/', '/glTF-Binary/')
+                              .replace(/\.gltf$/, '.glb');
+      if (binaryModel === model) {
+        throw error;
+      }
+      try {
+        await fs.access(resolve(rendererDirectory, binaryModel));
+      } catch {
+        throw error;
+      }
+      warn(`${error.message}; retrying with ${binaryModel}`);
+      await render(binaryModel);
+    }
+  };
 
   const updateScreenshots = async (config: ImageComparisonConfig) => {
     const {scenarios} = config;
@@ -195,6 +219,9 @@ async function main() {
     const server = HTTPServer.createServer({root: '', cache: -1});
     server.listen(args.port);
 
+    // A failing scenario is recorded and skipped so the others still render
+    const failures: string[] = [];
+
     for (const renderer of renderers) {
       const {
         name: rendererName,
@@ -202,6 +229,20 @@ async function main() {
         scripts: scripts,
         command: rendererCommand
       } = renderer;
+
+      // skip it when it is not installed
+      // instead of waiting on a 404 that never becomes ready
+      if (rendererCommand == null &&
+          (rendererWhitelist == null || rendererWhitelist.has(rendererName))) {
+        const rendererPage =
+            join(renderersDirectory, rendererName, 'index.html');
+        try {
+          await fs.access(rendererPage);
+        } catch (error) {
+          warn(`Skipping ${rendererName}: ${rendererPage} not found`);
+          continue;
+        }
+      }
 
       const screenshotCreator = new ArtifactCreator(
           config,
@@ -226,9 +267,9 @@ async function main() {
           continue;
         }
 
-        const goldenFilename = `${rendererName}-golden.png`;
         const rendererDirectory = join(renderersDirectory, rendererName);
-        const goldenPath = join(scenarioGoldensDirectory, goldenFilename);
+        const goldenPath =
+            join(scenarioGoldensDirectory, goldenFilename(rendererName));
 
         if (scenarioWhitelist != null && !scenarioWhitelist.has(scenarioName)) {
           console.log(`⏭  Skipping ${scenarioName}...`);
@@ -250,8 +291,8 @@ async function main() {
           const setup = join(rendererDirectory, scripts.setup);
           console.log(`🚧 Running setup script: ${scripts.setup}`);
           await run(
-              setup,
-              [],
+              process.execPath,
+              [setup],
               {
                 SCENARIO_NAME: scenarioName,
                 MODEL: resolve(rendererDirectory, model),
@@ -274,35 +315,55 @@ async function main() {
             try {
               process.stdout.write(
                   rendererName + `: Rendering ` + scenarioName + '...');
-              await rendererOffline(
-                  scenario,
-                  rendererCommand.executable,
-                  rendererCommand.args,
-                  goldenPath);
+              await withBinaryFallback(
+                  rendererDirectory,
+                  model,
+                  (model) => rendererOffline(
+                      {...scenario!, model},
+                      rendererCommand.executable,
+                      rendererCommand.args,
+                      goldenPath));
             } catch (error) {
-              throw new Error(`Offline rendering process for ${
-                  rendererDescription} failed: ${error.message}`);
+              const failure = `${rendererName} / ${scenarioName}: ${
+                  rendererDescription} offline render failed: ${
+                  error.message}`;
+              warn(failure);
+              failures.push(failure);
             }
           }
         } else {
           try {
-            await screenshotCreator.captureScreenshot(
-                rendererName,
-                scenarioName,
-                dimensions,
-                goldenPath,
-                -1,
-                args.quiet);
+            await withBinaryFallback(
+                rendererDirectory,
+                model,
+                (model) => screenshotCreator.captureScreenshot(
+                    rendererName,
+                    scenarioName,
+                    dimensions,
+                    goldenPath,
+                    -1,
+                    args.quiet,
+                    model));
           } catch (error) {
-            throw new Error(`Failed to update ${
-                rendererDescription} screenshot: ${error.message}`);
+            const failure =
+                `${rendererName} / ${scenarioName}: ${error.message}`;
+            warn(`Skipping, failed to update screenshot: ${failure}`);
+            failures.push(failure);
           }
         }
       }
 
-      screenshotCreator.close();
+      await screenshotCreator.close();
     }
     server.close();
+
+    if (failures.length > 0) {
+      console.log(`\n❌ ${failures.length} scenario(s) failed:`);
+      for (const failure of failures) {
+        console.log(`  - ${failure}`);
+      }
+      throw new Error(`${failures.length} scenario(s) failed to render`);
+    }
   };
 
   updateScreenshots(config).then(() => exit(0)).catch((error) => {

@@ -1,23 +1,19 @@
 // Purpose: render one Khronos glTF Render Fidelity scenario with Sufficit.Graphics (WebGPU) for the
 //          glTF-Render-Fidelity-Generator "command" renderer protocol. The scene is captured twice, over a black and
 //          over a white background, to recover a transparent background like the other renderers' goldens.
-// Usage: node render.mjs '{"scenario": {...}, "outputFile": "path/to/sufficit-graphics-golden.png"}'
-//        Run from the generator root (puppeteer and pngjs resolve from there). Environment:
+// Usage: node render.mjs '{"scenario": {...}, "outputFile": "path/to/sufficit-graphics-golden.webp"}'
+//        Run from the generator root (puppeteer and sharp resolve from there). Environment:
 //        SUFFICIT_GRAPHICS_VIEWER  published viewer: a local wwwroot directory or a URL
 //                                  (default https://sufficit.github.io/sufficit-graphics/)
 //        SUFFICIT_GRAPHICS_SETTLE  milliseconds to wait after the first frame (default 6000)
 //        SUFFICIT_GRAPHICS_QUERY   extra viewer query options for experiments (for example envrot=90)
-// Last modified: 2026-11-29
 import { createServer } from "node:http";
-import { createRequire } from "node:module";
-import { readFile, writeFile, mkdir } from "node:fs/promises";
+import puppeteer from "puppeteer";
+import sharp from "sharp";
+import { readFile, mkdir } from "node:fs/promises";
 import { existsSync, statSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-
-const require = createRequire(join(process.cwd(), "package.json"));
-const puppeteer = require("puppeteer");
-const { PNG } = require("pngjs");
 
 const here = dirname(fileURLToPath(import.meta.url));
 const { scenario, outputFile } = JSON.parse(process.argv[process.argv.length - 1]);
@@ -64,7 +60,7 @@ const { width, height } = scenario.dimensions;
 const { theta, phi, radius } = scenario.orbit;
 const { x, y, z } = scenario.target;
 const query = new URLSearchParams({
-  embed: "1", preset: "fidelity", still: "1",
+  embed: "1", worker: "0", preset: "fidelity", still: "1",
   model: `/fidelity-model/${basename(model)}`, env: `/fidelity-environment/${basename(lighting)}`,
   radius: String(radius), fov: String(scenario.verticalFoV), elev: String(90 - phi), azim: String(theta),
   tx: String(x), ty: String(y), tz: String(z), skybox: scenario.renderSkybox ? "1" : "0"
@@ -93,7 +89,7 @@ const capture = async (background) => {
   if (!status.includes(basename(model))) throw new Error(`Model not loaded: ${status.slice(0, 200)}`);
   await new Promise((ok) => setTimeout(ok, settle));
   const canvas = await page.$("canvas");
-  const image = PNG.sync.read(Buffer.from(await canvas.screenshot()));
+  const image = await sharp(await canvas.screenshot()).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   await page.close();
   if (errors.length) throw new Error(errors.join("\n"));
   return image;
@@ -112,8 +108,10 @@ try {
     }
   }
   await mkdir(dirname(outputFile), { recursive: true });
-  await writeFile(outputFile, PNG.sync.write(black));
-  console.log(`${scenario.name}: ${black.width}x${black.height} -> ${outputFile}`);
+  const { width, height, channels } = black.info;
+  await sharp(black.data, { raw: { width, height, channels } })
+    .webp({ lossless: true, exact: true, effort: 6 }).toFile(outputFile);
+  console.log(`${scenario.name}: ${width}x${height} -> ${outputFile}`);
 } finally {
   await browser.close();
   server.close();

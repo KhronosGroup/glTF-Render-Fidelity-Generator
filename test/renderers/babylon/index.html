@@ -20,6 +20,7 @@
  <meta charset="UTF-8">
  <meta name="viewport" content="width=device-width, minimum-scale=1.0, initial-scale=1.0, user-scalable=yes">
  <title>Babylon Fidelity Tests</title>
+ <link rel="icon" href="../favicon.ico">
  
  <style>
    body { margin: 0; }
@@ -42,7 +43,11 @@
          self.dispatchEvent(new CustomEvent('model-ready'));
        }
      }, { once: true });
- 
+
+     babylonViewer.addEventListener('model-error', (event) => {
+       self.dispatchEvent(new CustomEvent('model-error', { detail: event.detail }));
+     }, { once: true });
+
      babylonViewer.scenario = harness.scenario;
    });
  </script>

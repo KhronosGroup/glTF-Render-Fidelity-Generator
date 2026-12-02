@@ -16,11 +16,11 @@
 import {promises as fs} from 'fs';
 import {mkdirp} from 'mkdirp';
 import {join, resolve} from 'path';
-import pngjs from 'pngjs';
 import puppeteer, {Browser} from 'puppeteer';
 
 import {DEVICE_PIXEL_RATIO, Dimensions, FIDELITY_TEST_THRESHOLD, FidelityRegressionResults, GoldenConfig, ImageComparator, ImageComparisonAnalysis, ImageComparisonConfig, ScenarioConfig, toDecibel} from './common.js';
 import {ConfigReader} from './config-reader.js';
+import {decodeRGBA, encodeWebpLossless, goldenFilename} from './image-io.js';
 
 
 const $configReader = Symbol('configReader');
@@ -53,25 +53,40 @@ export class ArtifactCreator {
 
   protected get goldens(): Array<GoldenConfig> {
     return this.config.renderers.map(
-        renderer => ({...renderer, file: `${renderer.name}-golden.png`}));
+        renderer => ({...renderer, file: goldenFilename(renderer.name)}));
   }
 
-  async compareRenderers(scenario: ScenarioConfig, renderer: string) {
+  protected rendererGolden(renderer: string): GoldenConfig {
+    const golden = this.goldens.find(golden => golden.name === renderer);
+    if (golden == null) {
+      throw new Error(
+          `❌ Renderer "${renderer}" is not configured in the test config`);
+    }
+    return golden;
+  }
+
+  /**
+   * Returns the names of renderers whose goldens are missing for this
+   * scenario. Those renderers are skipped rather than failing the comparison.
+   */
+  async compareRenderers(scenario: ScenarioConfig, renderer: string):
+      Promise<Array<string>> {
     const analysisResults: AnalysisResults = [];
+    const missingGoldens: Array<string> = [];
     const {rootDirectory, outputDirectory, goldens} = this;
     const {name: scenarioName, exclude, dimensions} = scenario;
 
     // skip if this renderer is excluded from this scenario
     if (exclude != null && exclude.includes(renderer)) {
-      return;
+      return missingGoldens;
     }
 
     console.log(
         `Start to compare ${renderer}'s golden with other renderers' goldens:`);
 
-    const rendererIndex = 0;
-    const rendererGoldenPath = join(
-        rootDirectory, 'goldens', scenarioName, goldens[rendererIndex].file);
+    const rendererGoldenFile = this.rendererGolden(renderer).file;
+    const rendererGoldenPath =
+        join(rootDirectory, 'goldens', scenarioName, rendererGoldenFile);
     let rendererGolden;
     try {
       rendererGolden = await fs.readFile(rendererGoldenPath);
@@ -83,11 +98,10 @@ export class ArtifactCreator {
     // save goldens images to result folder which will be used to show in the
     // result-viewer page.
     await fs.writeFile(
-        join(outputDirectory, scenarioName, goldens[rendererIndex].file),
+        join(outputDirectory, scenarioName, rendererGoldenFile),
         rendererGolden);
 
-    const rendererGoldenImage =
-        new Uint8ClampedArray(pngjs.PNG.sync.read(rendererGolden).data);
+    const rendererGoldenImage = await decodeRGBA(rendererGolden);
 
     for (const golden of goldens) {
       if (golden.name === renderer ||
@@ -103,8 +117,14 @@ export class ArtifactCreator {
       try {
         candidateGolden = await fs.readFile(candidateGoldenPath);
       } catch (error) {
-        throw new Error(`❌ Failed to read ${golden.name}'s ${
-            scenarioName} golden! Error message: ${error.message}`);
+        if (error.code !== 'ENOENT') {
+          throw new Error(`❌ Failed to read ${golden.name}'s ${
+              scenarioName} golden! Error message: ${error.message}`);
+        }
+        console.warn(`⚠️ ${golden.name}'s ${
+            scenarioName} golden is missing, skipping it`);
+        missingGoldens.push(golden.name);
+        continue;
       }
 
       // save goldens images to result folder which will be used to show in the
@@ -112,24 +132,30 @@ export class ArtifactCreator {
       await fs.writeFile(
           join(outputDirectory, scenarioName, golden.file), candidateGolden);
 
-      const candidateGoldenImage =
-          new Uint8ClampedArray(pngjs.PNG.sync.read(candidateGolden).data);
+      const candidateGoldenImage = await decodeRGBA(candidateGolden);
       const analysisResult = await this.analyze(
           rendererGoldenImage, candidateGoldenImage, dimensions);
       analysisResults.push(analysisResult);
     }
-    const scenarioRecord = {analysisResults, scenario};
+    // record missing goldens as excluded so the results viewer hides them and
+    // keeps analysisResults aligned with the remaining renderers
+    const scenarioRecord = {
+      analysisResults,
+      scenario: {...scenario, exclude: [...(exclude ?? []), ...missingGoldens]}
+    };
 
     console.log(`\n💾 Recording analysis`);
     await fs.writeFile(
         join(outputDirectory, scenarioName, 'analysis.json'),
         JSON.stringify(scenarioRecord));
+
+    return missingGoldens;
   }
 
   async captureAndAnalyzeScreenshot(
       scenario: ScenarioConfig, renderer: string,
       quiet: boolean = false): Promise<ImageComparisonAnalysis> {
-    const {rootDirectory, goldens} = this;
+    const {rootDirectory} = this;
     const {name: scenarioName, dimensions, exclude} = scenario;
 
     console.log(`start compare ${renderer}'s golden with ${
@@ -154,13 +180,11 @@ export class ArtifactCreator {
       throw new Error(`❌ ${renderer}'s screenshot of ${
           scenarioName} is not captured correctly (value is null).`);
     }
-    const buffer = Buffer.from(screenshot);
-    const screenshotImage =
-        new Uint8ClampedArray(pngjs.PNG.sync.read(buffer).data);
+    const screenshotImage = await decodeRGBA(screenshot);
 
-    const rendererIndex = 0;
     const rendererGoldenPath = join(
-        rootDirectory, 'goldens', scenarioName, goldens[rendererIndex].file);
+        rootDirectory, 'goldens', scenarioName,
+        this.rendererGolden(renderer).file);
     let rendererGolden;
     try {
       rendererGolden = await fs.readFile(rendererGoldenPath);
@@ -168,8 +192,7 @@ export class ArtifactCreator {
       throw new Error(`❌ Failed to read ${renderer}'s ${
           scenarioName} golden! Error message: ${error.message}`);
     }
-    const rendererGoldenImage =
-        new Uint8ClampedArray(pngjs.PNG.sync.read(rendererGolden).data);
+    const rendererGoldenImage = await decodeRGBA(rendererGolden);
 
     const result =
         await this.analyze(screenshotImage, rendererGoldenImage, dimensions);
@@ -221,8 +244,9 @@ export class ArtifactCreator {
       const scenarioOutputDirectory = join(outputDirectory, scenarioName);
       mkdirp.sync(scenarioOutputDirectory);
 
+      let missingGoldens: Array<string> = [];
       try {
-        await this.compareRenderers(scenario, renderer);
+        missingGoldens = await this.compareRenderers(scenario, renderer);
       } catch (error) {
         const errorMessage =
             `❌Fail to compare ${renderer} with other renderers of scenario ${
@@ -241,9 +265,14 @@ export class ArtifactCreator {
 
           fidelityRegressionResults.errors.push(message);
         }
-
-        analyzedScenarios.push(scenario);
       }
+
+      // record the scenario even on a dry run so the results viewer can show
+      // the golden-vs-golden comparisons
+      analyzedScenarios.push({
+        ...scenario,
+        exclude: [...(scenario.exclude ?? []), ...missingGoldens]
+      });
     }
 
 
@@ -286,8 +315,9 @@ export class ArtifactCreator {
 
   async captureScreenshot(
       renderer: string, scenarioName: string, dimensions: Dimensions,
-      outputPath: string = join(this.outputDirectory, 'model-viewer.png'),
-      maxTimeInSec: number = -1, quiet: boolean = false) {
+      outputPath: string = join(this.outputDirectory, 'gltf-sample-viewer.webp'),
+      maxTimeInSec: number = -1, quiet: boolean = false,
+      model: string|null = null) {
     const scaledWidth = dimensions.width;
     const scaledHeight = dimensions.height;
     const rendererConfig = this[$configReader].rendererConfig(renderer);
@@ -301,13 +331,20 @@ export class ArtifactCreator {
 
     if (this.browser == null) {
       console.log(`🚀 Launching browser`);
-      this.browser = await puppeteer.launch({headless: quiet});
+      // Headless Chrome hides scrollbars by default; --hide-scrollbars does
+      // the same in headed mode so screenshots match either way.
+      this.browser = await puppeteer.launch({
+        headless: quiet,
+        protocolTimeout: 0,
+        args: ['--ignore-gpu-blocklist', '--enable-gpu', '--hide-scrollbars']
+      });
     }
 
     const page = await this.browser.newPage();
 
     const url = `${this.baseUrl}?hide-ui&config=../../config.json&scenario=${
-        encodeURIComponent(scenarioName)}`;
+        encodeURIComponent(scenarioName)}${
+        model != null ? `&model=${encodeURIComponent(model)}` : ''}`;
 
     await page.setViewport({
       width: scaledWidth,
@@ -315,8 +352,34 @@ export class ArtifactCreator {
       deviceScaleFactor: DEVICE_PIXEL_RATIO
     });
 
+    // Uncaught exceptions, unhandled rejections and crashes in the page mean
+    // the model will never become ready, so they fail the capture.
+    let failPage: (error: Error) => void;
+    const pageFailure = new Promise<never>((_, reject) => {
+      failPage = reject;
+    });
+    // Avoids an unhandled rejection when the page fails before it is awaited
+    pageFailure.catch(() => {});
+
     page.on('error', (error: any) => {
       console.log(`🚨 ${error}`);
+      failPage(new Error(`Page crashed: ${error?.message ?? error}`));
+    });
+
+    page.on('pageerror', (error: any) => {
+      console.log(`🚨 Page error: ${error?.stack ?? error}`);
+      failPage(new Error(`Page error: ${error?.message ?? error}`));
+    });
+
+    page.on('requestfailed', (request: any) => {
+      console.log(`🚨 Request failed: ${request.url()} (${
+          request.failure()?.errorText})`);
+    });
+
+    page.on('response', (response: any) => {
+      if (response.status() >= 400) {
+        console.log(`🚨 HTTP ${response.status()}: ${response.url()}`);
+      }
     });
 
     page.on('console', async (message: any) => {
@@ -330,46 +393,69 @@ export class ArtifactCreator {
 
     console.log(`🗺  Navigating to ${url}`);
 
-    await page.goto(url);
+    let evaluateError: string|null;
+    try {
+      const response = await Promise.race([page.goto(url), pageFailure]);
 
-    console.log(
-        `🖌  Rendering ${scenarioName} with ${rendererConfig.description}`);
-
-    // NOTE: The function passed to page.evaluate is stringified and eval'd
-    // in a browser context. Importantly, this implies that no external
-    // variables are captured in its closure scope. TypeScript compiler
-    // currently has no mechanism to detect this and will happily tell you
-    // your code is correct when it isn't.
-    const evaluateError = await page.evaluate(async (maxTimeInSec: number) => {
-      const modelBecomesReady = new Promise<void>((resolve, reject) => {
-        let timeout: NodeJS.Timeout;
-        if (maxTimeInSec > 0) {
-          timeout = setTimeout(() => {
-            reject(new Error(
-                `Stop capturing screenshot after ${maxTimeInSec} seconds`));
-          }, maxTimeInSec * 1000);
-        }
-
-        self.addEventListener('model-ready', () => {
-          if (maxTimeInSec > 0) {
-            clearTimeout(timeout);
-          }
-          resolve();
-        }, {once: true});
-      });
-
-      try {
-        await modelBecomesReady;
-        return null;
-      } catch (error) {
-        return error.message;
+      // goto() resolves on HTTP errors too, and an error page never becomes
+      // ready, so without this the capture would wait forever
+      if (response != null && !response.ok()) {
+        throw new Error(`HTTP ${response.status()} loading renderer page ${
+            this.baseUrl}`);
       }
-    }, maxTimeInSec);
+
+      console.log(
+          `🖌  Rendering ${scenarioName} with ${rendererConfig.description}`);
+
+      // NOTE: The function passed to page.evaluate is stringified and eval'd
+      // in a browser context. Importantly, this implies that no external
+      // variables are captured in its closure scope. TypeScript compiler
+      // currently has no mechanism to detect this and will happily tell you
+      // your code is correct when it isn't.
+      evaluateError = await Promise.race([
+        page.evaluate(async (maxTimeInSec: number) => {
+          const modelBecomesReady = new Promise<void>((resolve, reject) => {
+            let timeout: NodeJS.Timeout;
+            if (maxTimeInSec > 0) {
+              timeout = setTimeout(() => {
+                reject(new Error(
+                    `Stop capturing screenshot after ${maxTimeInSec} seconds`));
+              }, maxTimeInSec * 1000);
+            }
+
+            self.addEventListener('model-ready', () => {
+              if (maxTimeInSec > 0) {
+                clearTimeout(timeout);
+              }
+              resolve();
+            }, {once: true});
+
+            // Renderers dispatch this when they fail to load or render
+            self.addEventListener('model-error', (event: Event) => {
+              if (maxTimeInSec > 0) {
+                clearTimeout(timeout);
+              }
+              const {message} = (event as CustomEvent).detail ?? {};
+              reject(new Error(`Renderer error: ${message ?? 'unknown'}`));
+            }, {once: true});
+          });
+
+          try {
+            await modelBecomesReady;
+            return null;
+          } catch (error) {
+            return error.message;
+          }
+        }, maxTimeInSec),
+        pageFailure
+      ]);
+    } catch (error) {
+      evaluateError = error.message;
+    }
 
     if (evaluateError) {
-      console.log(evaluateError);
-      await this.browser.close();
-      this.browser = null;
+      console.log(`🚨 ${evaluateError}`);
+      await page.close().catch(() => {});
       throw new Error(evaluateError);
     }
 
@@ -381,10 +467,18 @@ export class ArtifactCreator {
       // Ignored...
     }
 
+    // Capture as a PNG and re-encode
+    // it as lossless WebP. 
+    // Directly requesting WebP might encode
+    // in lower quality on some browsers.
     const screenshot =
-        await page.screenshot({path: outputPath, omitBackground: true});
+        await page.screenshot({type: 'png', omitBackground: true});
 
-    page.close();
+    await page.close();
+
+    if (outputPath) {
+      await fs.writeFile(outputPath, await encodeWebpLossless(screenshot));
+    }
 
     return screenshot;
   }

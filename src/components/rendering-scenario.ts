@@ -94,12 +94,12 @@ export class RenderingScenario extends LitElement {
             .map(
                 (golden, index) => html`
               <div class="screenshot">
-                <header>
-                  <h2>${golden.description}</h2>
-                </header>
                 <div class="check"></div>
                 <img data-id="${this.name} ${golden.name}"
                     style="width:${width}px" src="${basePath}/${golden.file}">
+                <header>
+                  <h2>${golden.description}</h2>
+                </header>
                   <div class = "metrics">
                     ${
                     index == 0 || this.analysis == null ?
@@ -172,10 +172,6 @@ h1 {
 
 .screenshot > header {
   display: block;
-  position: absolute;
-  width: 100%;
-  bottom: 2em;
-  left: 0;
   text-align: center;
   pointer-events: none;
 }
@@ -189,6 +185,7 @@ h2 {
   border-radius: 3px;
   padding: 0.25em 0.5em;
   margin: 0;
+  overflow-wrap: anywhere;
 
   background-color: rgba(255, 255, 255, 0.75);
   pointer-events: none;
@@ -198,9 +195,9 @@ h2 {
   display: flex;
   flex-direction: row;
   width: 100%;
-  height: 544px;
-  align-items: center;
-  flex-wrap: nowrap;
+  align-items: flex-start;
+  justify-content: center;
+  flex-wrap: wrap;
 }
 
 .screenshot {
@@ -208,6 +205,7 @@ h2 {
   display: flex;
   position: relative;
   flex-direction: column;
+  width: min-content;
   object-fit: contain;
   margin: 0.5em;
   transition: transform 0.3s;

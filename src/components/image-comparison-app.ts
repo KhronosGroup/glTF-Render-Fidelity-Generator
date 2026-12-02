@@ -80,7 +80,7 @@ export class ImageComparisonApp extends LitElement {
     }
 
     const goldens = config.renderers.map(
-        renderer => ({...renderer, file: `${renderer.name}-golden.png`}));
+        renderer => ({...renderer, file: `${renderer.name}-golden.webp`}));
 
     const scenarios = config!.scenarios.map((scenario) => html`
 <rendering-scenario id="${scenario.name}"
@@ -94,6 +94,9 @@ export class ImageComparisonApp extends LitElement {
     return html`
 <style>
 #scenarios {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   max-width: 100%;
   padding-bottom: 5em;
 }
