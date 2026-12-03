@@ -78,6 +78,16 @@
           "test/renderers/vk-gltf-renderer/render.js"
         ]
       }
+    },
+    {
+      "name": "sufficit-graphics",
+      "description": "Sufficit.Graphics",
+      "command": {
+        "executable": "node",
+        "args": [
+          "test/renderers/sufficit-graphics/render.mjs"
+        ]
+      }
     }
   ],
   "scenarios": [
@@ -562,7 +572,8 @@
         "radius": 12
       },
       "exclude": [
-        "stellar"
+        "stellar",
+        "sufficit-graphics"
       ],
       "renderSkybox": true
     },
