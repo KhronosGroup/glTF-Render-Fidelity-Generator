@@ -150,17 +150,6 @@ export class ThreePathTracerViewer extends LitElement {
     scene.environment = environment;
     scene.background = renderSkybox ? environment : null;
 
-    // remove directional light parents to replicate issue with light targets
-    // after cloning a gltf model
-    // see mrdoob/three#17370
-    const targets: any[] = [];
-    gltf.scene.traverse((child: any) => {
-      if (child.isLight && child.target) {
-        targets.push(child.target);
-      }
-    });
-    targets.forEach(target => target.removeFromParent());
-
     const targetGroup = new Group();
     targetGroup.position.set(-target.x, -target.y, -target.z);
     targetGroup.add(gltf.scene);
