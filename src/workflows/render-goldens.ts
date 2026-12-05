@@ -230,6 +230,9 @@ async function main() {
         command: rendererCommand
       } = renderer;
 
+      // An interactive desktop renderer opens a separate application for each scenario.
+      if (rendererCommand?.explicitOnly && rendererWhitelist == null) continue;
+
       // skip it when it is not installed
       // instead of waiting on a 404 that never becomes ready
       if (rendererCommand == null &&

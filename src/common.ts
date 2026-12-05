@@ -110,7 +110,7 @@ export interface ScenarioConfig {
 
 export interface RendererConfig {
   name: string, description: string, scripts?: {setup: string},
-      command?: {executable?: string, args?: string[]}
+      command?: {executable?: string, args?: string[], explicitOnly?: boolean}
 }
 
 export interface GoldenConfig extends RendererConfig {

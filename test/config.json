@@ -70,6 +70,30 @@
       }
     },
     {
+      "name": "3ds-max-nitrous",
+      "description": "3ds Max Nitrous Viewport",
+      "command": {
+        "executable": "node",
+        "args": [
+          "test/renderers/3ds-max/run.mjs",
+          "3ds-max-nitrous"
+        ],
+        "explicitOnly": true
+      }
+    },
+    {
+      "name": "3ds-max-arnold-accelerated",
+      "description": "3ds Max Arnold Accelerated Viewport",
+      "command": {
+        "executable": "node",
+        "args": [
+          "test/renderers/3ds-max/run.mjs",
+          "3ds-max-arnold-accelerated"
+        ],
+        "explicitOnly": true
+      }
+    },
+    {
       "name": "vk-gltf-renderer",
       "description": "NVIDIA vk_gltf_renderer path tracer",
       "command": {

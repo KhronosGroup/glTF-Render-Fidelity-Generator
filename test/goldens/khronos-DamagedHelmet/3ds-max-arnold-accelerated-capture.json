@@ -1,0 +1,126 @@
+{
+  "pid": 90064,
+  "maxVersion": "#(29000, 70, 0, 29, 3, 0, 31295, 2027, \".3\")",
+  "materials": [
+    {
+      "name": "Material_MR",
+      "shader": "OpenPBR_Material",
+      "imported": {
+        "roughness": [
+          {
+            "file": "img1_B.jpg",
+            "input": "sRGB",
+            "uv": 1
+          }
+        ],
+        "metalness": []
+      },
+      "roughness": {
+        "file": "material-0-roughness-G.png",
+        "input": "raw",
+        "uv": 1,
+        "factor": 1.0
+      },
+      "metalness": {
+        "file": "material-0-metalness-B.png",
+        "input": "raw",
+        "uv": 1,
+        "factor": 1.0
+      },
+      "normal": [
+        {
+          "file": "img4.jpg",
+          "input": "raw",
+          "uv": 1
+        }
+      ],
+      "normalFlipGreen": true,
+      "baseTexture": [
+        {
+          "file": "img0.jpg",
+          "input": "sRGB",
+          "uv": 1
+        }
+      ],
+      "emissive": [
+        {
+          "file": "img2.jpg",
+          "input": "sRGB",
+          "uv": 1
+        }
+      ]
+    }
+  ],
+  "renderer": "Arnold",
+  "metreInSceneUnits": 100.0,
+  "cameraPosition": "[0,-300,0]",
+  "cameraTarget": "[0,0,0]",
+  "colorMode": "OCIO_Custom",
+  "colorSpace": "linear_rec709",
+  "environmentRotation": 90.0,
+  "environmentInput": "linear_rec709",
+  "viewportDisplay": "sRGB",
+  "viewportView": "Babylon ACES",
+  "display": "#(false, \"sRGB\", \"Babylon ACES\")",
+  "framebuffer": [
+    2077,
+    1830
+  ],
+  "overscanHorizontalFov": 52.53236770629883,
+  "outputSize": [
+    1536,
+    1536
+  ],
+  "scenario": {
+    "lighting": "../../../environments/aircraft_workshop_01_1k.hdr",
+    "dimensions": {
+      "width": 768,
+      "height": 768
+    },
+    "target": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "orbit": {
+      "theta": 0,
+      "phi": 90,
+      "radius": 3
+    },
+    "verticalFoV": 45,
+    "renderSkybox": false,
+    "name": "khronos-DamagedHelmet",
+    "model": "../../../glTF-Sample-Assets/Models/DamagedHelmet/glTF-Binary/DamagedHelmet.glb"
+  },
+  "modelSha256": "a1e3b04de97b11de564ce6e53b95f02954a297f0008183ac63a4f5974f6b32d8",
+  "environmentSha256": "091d4edfa1c79035baad9de62ab7e6f9378546265110a15ae5d543ba506620a7",
+  "crop": [
+    270,
+    147,
+    1806,
+    1683
+  ],
+  "mode": "3ds-max-arnold-accelerated",
+  "settings": {
+    "started": true,
+    "device": "gpu",
+    "divisor": 1,
+    "upscale": 1,
+    "interactivity": 0.0,
+    "stopped": true,
+    "alphaWhitePlateLevel": 225
+  },
+  "settledSeconds": {
+    "3ds-max-arnold-accelerated-beauty.png": 23.34,
+    "3ds-max-arnold-accelerated-white.png": 19.63
+  },
+  "image": {
+    "sha256": "f7572286b9828b5fcaef5be866080625bccc185c19e95b79c6f24e662f31a6fc",
+    "bounds": [
+      273,
+      265,
+      1261,
+      1460
+    ]
+  }
+}
