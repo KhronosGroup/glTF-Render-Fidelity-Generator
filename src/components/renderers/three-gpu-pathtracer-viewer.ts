@@ -89,6 +89,7 @@ export class ThreePathTracerViewer extends LitElement {
     this[$camera] = new PerspectiveCamera(45, 1, 0.01, 2000);
     this[$scene] = new Scene();
 
+    // timestamp queries let the path tracer size its per frame work
     const renderer = new WebGPURenderer(
         {canvas: this[$canvas] || undefined, trackTimestamp: true});
     await renderer.init();
@@ -116,9 +117,8 @@ export class ThreePathTracerViewer extends LitElement {
   }
 
   private async[$updateScenario](scenario: ScenarioConfig) {
-    // call initialize here instead of inside constructor because in lit
-    // element's life cycle, canvas element is added to dom after the
-    // constructor is called.
+    // Defer initialization until now: in Lit's lifecycle the canvas is added to
+    // the shadow root after the constructor runs.
     if (this[$renderer] == null) {
       await this[$initialize]();
     }
@@ -176,7 +176,7 @@ export class ThreePathTracerViewer extends LitElement {
 
     await pathTracer.setScene(scene, camera);
 
-    // the "complete" event fires once every pixel has reached the sample count
+    // capture once "complete" fires: every pixel has reached the sample count
     // and the denoised result is drawn
     const onComplete = () => {
       pathTracer.removeEventListener('complete', onComplete);
