@@ -2,7 +2,7 @@
  * Copyright 2020 Google LLC. All Rights Reserved.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License atQ
+ * You may obtain a copy of the License at
  *
  *     http://www.apache.org/licenses/LICENSE-2.0
  *
@@ -15,17 +15,26 @@
 
 import {css, html, LitElement} from 'lit';
 import {customElement, property} from 'lit/decorators.js';
-//import {ACESFilmicToneMapping, Box3, BufferAttribute, CustomBlending, DirectionalLight, Group, MathUtils, Mesh, MeshBasicMaterial, Object3D, PerspectiveCamera, Sphere, WebGLRenderer} from 'three';
-import {ACESFilmicToneMapping, Box3, BufferAttribute, CustomBlending, DataTexture, DirectionalLight, EquirectangularReflectionMapping, FloatType, Group, ImageLoader, LinearFilter, LinearSRGBColorSpace, MathUtils, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PerspectiveCamera, RGBAFormat, Sphere, Texture, WebGLRenderer} from 'three';
-import {PathTracingRenderer, PathTracingSceneGenerator, PhysicalPathTracingMaterial} from 'three-gpu-pathtracer';
-import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
-import * as MikkTSpace from 'three/examples/jsm/libs/mikktspace.module.js';
+import {initUNetFromURL} from 'oidn-webgpu';
+import {OIDNDenoiser, WebGPUPathTracer} from 'three-gpu-pathtracer/webgpu';
+import {DRACOLoader} from 'three/examples/jsm/loaders/DRACOLoader.js';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {HDRLoader} from 'three/examples/jsm/loaders/HDRLoader.js';
-import {FullScreenQuad} from 'three/examples/jsm/postprocessing/Pass.js';
-import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import {KTX2Loader} from 'three/examples/jsm/loaders/KTX2Loader.js';
+import {ACESFilmicToneMapping, Box3, EquirectangularReflectionMapping, Group, MathUtils, PerspectiveCamera, Scene, Sphere, SRGBColorSpace, Texture, TextureLoader, WebGPURenderer} from 'three/webgpu';
 
 import {ScenarioConfig} from '../../common.js';
+
+const DRACO_DECODER_PATH =
+    'https://www.gstatic.com/draco/versioned/decoders/1.5.6/';
+const KTX2_TRANSCODER_PATH =
+    'https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/libs/basis/';
+
+// Open Image Denoise weights using the albedo and normal buffers, next to the
+// renderer page
+const DENOISER_WEIGHTS_URL = './rt_hdr_alb_nrm.tza';
+
+const MAX_SAMPLES = 100;
 
 const $initialize = Symbol('initialize');
 const $updateScenario = Symbol('updateScenario');
@@ -33,27 +42,33 @@ const $updateSize = Symbol('updateSize');
 const $loadEnvironment = Symbol('loadEnvironment');
 const $canvas = Symbol('canvas');
 const $renderer = Symbol('renderer');
-const $pathtracer = Symbol('path tracer');
-const $fsquad = Symbol('fullscreen quad');
+const $pathTracer = Symbol('pathTracer');
+const $scene = Symbol('scene');
 const $camera = Symbol('camera');
-const $controls = Symbol('controls');
+const $gltfLoader = Symbol('gltfLoader');
 
 @customElement('three-gpu-pathtracer-viewer')
 export class ThreePathTracerViewer extends LitElement {
   @property({type: Object}) scenario: ScenarioConfig|null = null;
   private[$canvas]: HTMLCanvasElement|null = null;
-  private[$renderer]!: WebGLRenderer;
-  private[$pathtracer]: any;
-  private[$fsquad]!: FullScreenQuad;
+  private[$renderer]!: WebGPURenderer;
+  private[$pathTracer]: any;
+  private[$scene]!: Scene;
   private[$camera]!: PerspectiveCamera;
-  private[$controls]!: OrbitControls;
+  private[$gltfLoader]!: GLTFLoader;
 
   updated(changedProperties: Map<string, any>) {
     super.updated(changedProperties);
     this[$updateSize]();
 
     if (changedProperties.has('scenario') && this.scenario != null) {
-      this[$updateScenario](this.scenario);
+      this[$updateScenario](this.scenario).catch((error) => {
+        console.error(`three-gpu-pathtracer failed to render scenario: ${
+            error?.stack ?? error}`);
+        // Lets the framework fail this scenario instead of waiting for it
+        this.dispatchEvent(new CustomEvent(
+            'model-error', {detail: {message: String(error?.message ?? error)}}));
+      });
     }
   }
 
@@ -69,82 +84,43 @@ export class ThreePathTracerViewer extends LitElement {
     return html`<canvas id="canvas"></canvas>`;
   }
 
-  private[$initialize]() {
+  private async[$initialize]() {
     this[$canvas] = this.shadowRoot!.querySelector('canvas');
-    this[$fsquad] = new FullScreenQuad(
-        new MeshBasicMaterial({map: null, blending: CustomBlending}));
-    this[$camera] = new PerspectiveCamera(50, 1, 0.01, 2000);
+    this[$camera] = new PerspectiveCamera(45, 1, 0.01, 2000);
+    this[$scene] = new Scene();
 
-    this[$renderer] = new WebGLRenderer({canvas: this[$canvas] || undefined});
-    this[$renderer].toneMapping = ACESFilmicToneMapping;
+    // timestamp queries let the path tracer size its per frame work
+    const renderer = new WebGPURenderer(
+        {canvas: this[$canvas] || undefined, trackTimestamp: true});
+    await renderer.init();
+    renderer.toneMapping = ACESFilmicToneMapping;
+    renderer.setClearAlpha(0);
+    this[$renderer] = renderer;
 
-    this[$pathtracer] = new PathTracingRenderer(this[$renderer]);
-    this[$pathtracer].material = new PhysicalPathTracingMaterial({
-      filterGlossyFactor: 0.5,
-    });
-    this[$pathtracer].setCamera(this[$camera]);
-    this[$pathtracer].alpha = true;
+    const pathTracer = new WebGPUPathTracer(renderer);
+    pathTracer.maxSamples = MAX_SAMPLES;
+    pathTracer.fadeDuration = 0;
+    pathTracer.setDenoiser(new OIDNDenoiser({
+      initUNetFromURL,
+      auxWeightsUrl: DENOISER_WEIGHTS_URL,
+    }));
+    this[$pathTracer] = pathTracer;
 
-    this[$controls] = new OrbitControls(
-        this[$camera], this[$renderer].domElement as unknown as HTMLElement);
-    this[$controls].addEventListener('change', () => {
-      this[$camera].updateMatrixWorld();
-      this[$pathtracer].setCamera(this[$camera]);
-      this[$pathtracer].reset();
-    });
-  }
+    const dracoLoader = new DRACOLoader().setDecoderPath(DRACO_DECODER_PATH);
+    const ktx2Loader = new KTX2Loader()
+                           .setTranscoderPath(KTX2_TRANSCODER_PATH)
+                           .detectSupport(renderer);
 
-  private async[$loadEnvironment](url: string): Promise<Texture> {
-    if (/\.hdr$/i.test(url)) {
-      return new HDRLoader().loadAsync(url);
-    }
-
-    // The path tracer samples the environment from its raw pixel data, so
-    // low-dynamic-range images (e.g. .jpg/.png) are decoded into a linear
-    // floating point texture rather than loaded as an image texture.
-    const image = await new ImageLoader().loadAsync(url);
-    const {width, height} = image;
-
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const context = canvas.getContext('2d')!;
-    context.drawImage(image, 0, 0);
-    const {data: pixels} = context.getImageData(0, 0, width, height);
-
-    const srgbToLinear = new Float32Array(256);
-    for (let i = 0; i < 256; i++) {
-      const c = i / 255;
-      srgbToLinear[i] =
-          c < 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-    }
-
-    const data = new Float32Array(width * height * 4);
-    for (let i = 0; i < data.length; i += 4) {
-      data[i] = srgbToLinear[pixels[i]];
-      data[i + 1] = srgbToLinear[pixels[i + 1]];
-      data[i + 2] = srgbToLinear[pixels[i + 2]];
-      data[i + 3] = 1;
-    }
-
-    const texture = new DataTexture(data, width, height, RGBAFormat, FloatType);
-    texture.mapping = EquirectangularReflectionMapping;
-    texture.colorSpace = LinearSRGBColorSpace;
-    texture.minFilter = LinearFilter;
-    texture.magFilter = LinearFilter;
-    texture.generateMipmaps = false;
-    // Rows are stored top first, matching the layout HDRLoader produces
-    texture.flipY = true;
-    texture.needsUpdate = true;
-    return texture;
+    this[$gltfLoader] = new GLTFLoader()
+                            .setDRACOLoader(dracoLoader)
+                            .setKTX2Loader(ktx2Loader);
   }
 
   private async[$updateScenario](scenario: ScenarioConfig) {
-    // call initialize here instead of inside constructor because in lit
-    // element's life cycle, canvas element is added to dom after the
-    // constructor is called.
+    // Defer initialization until now: in Lit's lifecycle the canvas is added to
+    // the shadow root after the constructor runs.
     if (this[$renderer] == null) {
-      this[$initialize]();
+      await this[$initialize]();
     }
 
     const {
@@ -156,80 +132,31 @@ export class ThreePathTracerViewer extends LitElement {
       model,
     } = scenario;
 
-    const camera = this[$camera];
     const renderer = this[$renderer];
-    const pathtracer = this[$pathtracer];
-    const ptMaterial = pathtracer.material;
-    const controls = this[$controls];
+    const pathTracer = this[$pathTracer];
+    const scene = this[$scene];
+    const camera = this[$camera];
 
-    pathtracer.tiles.set(2, 2);
-    renderer.setClearColor(0xffffff, 0);
     renderer.setAnimationLoop(null);
-    renderer.clear();
+    scene.clear();
 
     // load assets
-    const hdr = await this[$loadEnvironment](lighting);
-    const gltf = await new GLTFLoader().loadAsync(model);
+    const [environment, gltf] = await Promise.all([
+      this[$loadEnvironment](lighting),
+      this[$gltfLoader].loadAsync(model),
+    ]);
 
-    // remove directional light parents to replicate issue with light targets
-    // after cloning a gltf model
-    // see mrdoob/three#17370
-    gltf.scene.traverse((child) => {
-      if (child instanceof DirectionalLight) {
-        child.target.removeFromParent();
-      }
-    });
+    environment.mapping = EquirectangularReflectionMapping;
+    scene.environment = environment;
+    scene.background = renderSkybox ? environment : null;
 
-    gltf.scene.updateMatrixWorld(true);
+    const targetGroup = new Group();
+    targetGroup.position.set(-target.x, -target.y, -target.z);
+    targetGroup.add(gltf.scene);
+    targetGroup.updateMatrixWorld(true);
+    scene.add(targetGroup);
 
-    // generate tangents if they're not present
-    await MikkTSpace.ready;
-    const unflippedMaterials = new Set<MeshStandardMaterial>();
-    gltf.scene.traverse((c: Object3D) => {
-      if (c instanceof Mesh) {
-        if (!c.geometry.hasAttribute('normal')) {
-          c.geometry.computeVertexNormals();
-        }
-
-        if (!c.geometry.attributes.tangent) {
-          if (c.geometry.hasAttribute('uv')) {
-            BufferGeometryUtils.computeMikkTSpaceTangents(
-                c.geometry, MikkTSpace);
-
-            // GLTFLoader flips the normal scale Y for meshes without tangents
-            // to suit three's derivative tangents. The path tracer always uses
-            // the tangent attribute, so undo it once per (possibly shared)
-            // material
-            const materials =
-                Array.isArray(c.material) ? c.material : [c.material];
-            for (const material of materials) {
-              if (!(material instanceof MeshStandardMaterial) ||
-                  unflippedMaterials.has(material)) {
-                continue;
-              }
-              unflippedMaterials.add(material);
-              //material.normalScale.y *= -1;
-              if ('clearcoatNormalScale' in material) {
-                (material as any).clearcoatNormalScale.y *= -1;
-              }
-            }
-          } else {
-            c.geometry.setAttribute(
-                'tangent',
-                new BufferAttribute(
-                    new Float32Array(c.geometry.attributes.position.count * 4),
-                    4,
-                    false),
-            );
-          }
-        }
-      }
-    });
-
-    // scale the scene to avoid floating point issues
-    const box = new Box3();
-    box.setFromObject(gltf.scene);
-
+    const box = new Box3().setFromObject(targetGroup);
     const sphere = new Sphere();
     box.getBoundingSphere(sphere);
 
@@ -237,103 +164,57 @@ export class ThreePathTracerViewer extends LitElement {
     const radius = Math.max(orbit.radius, sphere.radius, 1e-5);
     camera.near = 2 * radius / 1000;
     camera.far = 2 * radius;
-    camera.updateProjectionMatrix();
 
     // A radius of 0 would discard the orbit angles, leaving lookAt degenerate
     camera.position.setFromSphericalCoords(
         Math.max(orbit.radius, 1e-5),
         MathUtils.DEG2RAD * orbit.phi,
         MathUtils.DEG2RAD * orbit.theta);
+    camera.lookAt(0, 0, 0);
     camera.fov = verticalFoV;
-    camera.updateProjectionMatrix();
-    controls.update();
-    camera.updateMatrixWorld();
-    pathtracer.setCamera(camera);
-
-    const targetGroup = new Group();
-    targetGroup.position.set(-target.x, -target.y, -target.z);
-    targetGroup.add(gltf.scene);
-    targetGroup.updateMatrixWorld(true);
-
-    // process assets
-    const generator = new PathTracingSceneGenerator(targetGroup);
-    const {bvh, geometry, textures, materials, lights, iesTextures} =
-        generator.generate();
-
-    // update bvh and geometry info
-    ptMaterial.bvh.updateFrom(bvh);
-    ptMaterial.attributesArray.updateFrom(
-        geometry.attributes.normal,
-        geometry.attributes.tangent,
-        geometry.attributes.uv,
-        geometry.attributes.color,
-    );
-    ptMaterial.filterGlossyFactor = 0.5;
-    ptMaterial.bounces = 8;
-    ptMaterial.backgroundAlpha = renderSkybox ? 1 : 0;
-
-    // update material and texture info
-    ptMaterial.materialIndexAttribute.updateFrom(
-        geometry.attributes.materialIndex);
-    ptMaterial.textures.setTextures(renderer, textures, 2048, 2048);
-    ptMaterial.materials.updateFrom(materials, textures);
-    ptMaterial.lights.updateFrom(lights, iesTextures);
-    ptMaterial.iesProfiles.setTextures(renderer, iesTextures);
-
-    // update envmap
-    ptMaterial.envMapInfo.updateFrom(hdr);
-
     this[$updateSize]();
 
-    const MAX_SAMPLES = 128;
-    let eventBroadcast = false;
-    renderer.setAnimationLoop(() => {
-      const camera = this[$camera];
-      const pathtracer = this[$pathtracer];
-      const renderer = this[$renderer];
-      const fsquad = this[$fsquad];
-      camera.updateMatrixWorld();
+    await pathTracer.setScene(scene, camera);
 
-      if (pathtracer.samples < MAX_SAMPLES) {
-        pathtracer.update();
-      }
+    // capture once "complete" fires: every pixel has reached the sample count
+    // and the denoised result is drawn
+    const onComplete = () => {
+      pathTracer.removeEventListener('complete', onComplete);
+      this.dispatchEvent(
+          new CustomEvent('model-visibility', {detail: {visible: true}}));
+    };
+    pathTracer.addEventListener('complete', onComplete);
 
-      renderer.autoClear = false;
-      (fsquad.material as MeshBasicMaterial).map = pathtracer.target.texture;
-      fsquad.render(renderer);
-      renderer.autoClear = false;
+    renderer.setAnimationLoop(() => pathTracer.renderSample());
+  }
 
-      if (!eventBroadcast && pathtracer.samples >= MAX_SAMPLES) {
-        const ev =
-            new CustomEvent('model-visibility', {detail: {visible: true}});
-        this.dispatchEvent(ev);
-        eventBroadcast = true;
-      }
-    });
+  private async[$loadEnvironment](url: string): Promise<Texture> {
+    if (/\.hdr$/i.test(url)) {
+      return new HDRLoader().loadAsync(url);
+    }
+
+    const texture = await new TextureLoader().loadAsync(url);
+    texture.colorSpace = SRGBColorSpace;
+    return texture;
   }
 
   private[$updateSize]() {
-    if (this[$canvas] == null || this.scenario == null) {
+    if (this[$canvas] == null || this.scenario == null ||
+        this[$renderer] == null) {
       return;
     }
 
     const renderer = this[$renderer];
     const camera = this[$camera];
-    const pathtracer = this[$pathtracer];
     const {dimensions} = this.scenario;
 
     const dpr = window.devicePixelRatio;
     const {width, height} = dimensions;
 
-    renderer.setSize(width, height);
     renderer.setPixelRatio(dpr);
+    renderer.setSize(width, height);
 
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
-    pathtracer.setCamera(camera);
-
-    pathtracer.setSize(width * dpr, height * dpr);
-
-    pathtracer.reset();
   }
 }
